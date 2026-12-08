@@ -4,15 +4,20 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from datetime import date
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Response, Cookie
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from .database import get_db
-from .models import JobApplication
-from .schemas import JobCreate, JobResponse, JobStatus, JobUpdate, JobExtractionRequest, JobExtractionResponse
+from .models import JobApplication, User
+from .schemas import JobCreate, JobResponse, JobStatus, JobUpdate, JobExtractionRequest, JobExtractionResponse, UserCreate, UserLogin
+from .security import hash_password, verify_password
+from .token import create_access_token, decode_access_token
 
 from .services.job_extraction_service import extract_job_details
+
+import jwt
 
 load_dotenv()
 
@@ -31,19 +36,124 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+def get_current_user(
+        access_token: str | None = Cookie(default=None),
+        db: Session=Depends(get_db)
+):
+    if not access_token:
+        raise HTTPException(
+            status_code=401,
+            detail="Not authenticated."
+        )
+
+    try:
+        payload = decode_access_token(access_token)
+        user_id = int(payload["sub"])
+    except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token"
+        )
+
+    user = db.get(User, user_id)
+
+    if not user:
+        raise HTTPException(
+            status_code=401,
+            detail="User not found"
+        )
+    return user
+
+@app.get("/auth/me")
+def read_current_user(
+    current_user: User = Depends(get_current_user)
+):
+    return {
+        "id": current_user.id,
+        "email": current_user.email
+    }
+
 
 @app.get("/")
 def home():
     return {"message": "this is awesome"}
 
+@app.post("/auth/register")
+def register(user_data: UserCreate, db: Session=Depends(get_db)):
+    stmt = select(User).where(User.email == user_data.email)
+
+    existing_user = db.scalar(stmt)
+
+    if existing_user:
+        raise HTTPException(status_code=409, detail="Email already registered")
+
+    new_user = User(
+        email=user_data.email,
+        hashed_password=hash_password(user_data.password)
+    )
+
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+
+@app.post("/auth/login")
+def login(user_data: UserLogin, response: Response, db: Session=Depends(get_db)):
+    stmt = select(User).where(User.email == user_data.email)
+
+    user = db.scalar(stmt)
+
+    if not user or not verify_password(
+        user_data.password,
+        user.hashed_password
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email or password"
+        )
+
+    token = create_access_token(user.id)
+
+    response.set_cookie(
+        key="access_token",
+        value=token,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        max_age=1800
+    )
+
+    return {"message": "Login successful"}
+
+@app.post("/auth/logout")
+def logout(response: Response):
+    response.delete_cookie(
+        key="access_token",
+        httponly=True,
+        secure=True,
+        samesite="none"
+    )
+
+    return {"message": "Logout successful"}
+
+
 @app.get("/jobs", response_model=list[JobResponse])
-def get_jobs(db: Session = Depends(get_db)):
-    return db.query(JobApplication).all()
+def get_jobs(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    return db.query(JobApplication).filter(
+        JobApplication.user_id == current_user.id
+    ).all()
 
 @app.get("/jobs/{job_id}", response_model=JobResponse)
-def get_job(job_id : int, db: Session = Depends(get_db)):
+def get_job(
+    job_id : int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     job = db.query(JobApplication).filter(
-            JobApplication.id == job_id
+            JobApplication.id == job_id,
+            JobApplication.user_id == current_user.id
         ).first()
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -52,8 +162,12 @@ def get_job(job_id : int, db: Session = Depends(get_db)):
 
 
 @app.post("/jobs", response_model=JobResponse, status_code=201)
-def post_jobs(job: JobCreate, db: Session = Depends(get_db)):
+def post_jobs(
+    job: JobCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)):
     new_job = JobApplication(
+        user_id = current_user.id,
         company = job.company,
         position = job.position,
         job_url = str(job.job_url) if job.job_url is not None else None,
@@ -80,13 +194,22 @@ def post_jobs(job: JobCreate, db: Session = Depends(get_db)):
     return new_job
 
 @app.post("/jobs/extract", response_model=JobExtractionResponse)
-def extract_job(job: JobExtractionRequest):
+def extract_job(
+    job: JobExtractionRequest,
+    current_user: User = Depends(get_current_user)
+):
     return extract_job_details(job.job_description)
 
 @app.put("/jobs/{job_id}", response_model=JobResponse)
-def edit_job(job_id : int, job: JobUpdate, db: Session = Depends(get_db)):
+def edit_job(
+    job_id : int,
+    job: JobUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     updated_job = db.query(JobApplication).filter(
-                JobApplication.id == job_id
+                JobApplication.id == job_id,
+                JobApplication.user_id == current_user.id
             ).first()
     if updated_job is None:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -153,9 +276,14 @@ def edit_job(job_id : int, job: JobUpdate, db: Session = Depends(get_db)):
 
 
 @app.delete("/jobs/{job_id}", status_code=204)
-def delete_job(job_id: int, db: Session = Depends(get_db)):
+def delete_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     deleted_job =  db.query(JobApplication).filter(
-        JobApplication.id == job_id
+        JobApplication.id == job_id,
+        JobApplication.user_id == current_user.id
     ).first()
 
     if deleted_job is None:

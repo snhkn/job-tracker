@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, HttpUrl, EmailStr
 from typing import Annotated
 from enum import Enum
 from datetime import date
@@ -81,6 +81,16 @@ class JobExtractionResponse(BaseModel):
 
     summary: str
     key_skills: list[str] = Field(default_factory=list)
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8)
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+
 
 
 
