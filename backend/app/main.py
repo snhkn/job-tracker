@@ -4,7 +4,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from datetime import date
 
-from fastapi import Depends, FastAPI, HTTPException, Response, Cookie
+from fastapi import Depends, FastAPI, HTTPException, Response, Cookie, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -35,6 +36,30 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+csrf_trusted_origins = os.getenv(
+    "CSRF_TRUSTED_ORIGINS",
+    "http://localhost:5173,http://localhost:8000"
+).split(",")
+
+csrf_trusted_origins = {
+    origin.strip().rstrip("/")
+    for origin in csrf_trusted_origins
+    if origin.strip()
+}
+
+@app.middleware("http")
+async def validate_request_origin(request: Request, call_next):
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        origin = request.headers.get("origin")
+
+        if origin and origin.rstrip("/") not in csrf_trusted_origins:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Untrusted request origin"}
+            )
+
+    return await call_next(request)
 
 def get_current_user(
         access_token: str | None = Cookie(default=None),
@@ -86,7 +111,7 @@ def register(user_data: UserCreate, db: Session=Depends(get_db)):
 
     if existing_user:
         raise HTTPException(
-            status_code=400,
+            status_code=409,
             detail="Unable to create account. Please check your details or try logging in."
         )
 
@@ -98,6 +123,8 @@ def register(user_data: UserCreate, db: Session=Depends(get_db)):
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
+
+    return {"message": "Account created successfully"}
 
 @app.post("/auth/login")
 def login(user_data: UserLogin, response: Response, db: Session=Depends(get_db)):
