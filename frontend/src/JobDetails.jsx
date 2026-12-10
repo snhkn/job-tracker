@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import { apiFetch } from "./api";
 
 
 function JobDetails({onEdit}) {
@@ -20,7 +21,7 @@ function JobDetails({onEdit}) {
 
         async function getJob(){
             try{
-                const response = await fetch(`${import.meta.env.VITE_API_URL}/jobs/${jobId}`);
+                const response = await apiFetch(`/jobs/${jobId}`);
                 if(!response.ok){
                 throw new Error("Failed to load job.");
                 }

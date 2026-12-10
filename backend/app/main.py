@@ -85,7 +85,10 @@ def register(user_data: UserCreate, db: Session=Depends(get_db)):
     existing_user = db.scalar(stmt)
 
     if existing_user:
-        raise HTTPException(status_code=409, detail="Email already registered")
+        raise HTTPException(
+            status_code=400,
+            detail="Unable to create account. Please check your details or try logging in."
+        )
 
     new_user = User(
         email=user_data.email,
