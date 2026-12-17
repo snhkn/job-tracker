@@ -6,12 +6,14 @@ function Register() {
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [error, setError] = useState("");
+    const [loading, setLoading] = useState(false);
 
     const navigate = useNavigate();
 
     async function handleSubmit(e) {
         e.preventDefault();
         setError("");
+        setLoading(true);
 
         try {
             const response = await apiFetch("/auth/register", {
@@ -27,10 +29,14 @@ function Register() {
                 throw new Error(data.detail || "Registration failed");
             }
 
-            navigate("/login");
+            navigate("/login",  {
+                state: { message: "Account created successfully. You can now log in." }
+            });
 
         } catch (e) {
-            setError(e.message);
+            setError(e.message || "Something went wrong. Please try again.");
+        } finally {
+            setLoading(false);
         }
     }
 
@@ -57,7 +63,9 @@ function Register() {
 
                 {error && <p className="error-message">{error}</p>}
 
-                <button type="submit">Register</button>
+                <button type="submit" disabled={loading}>
+                    {loading ? "Creating account..." : "Register"}
+                </button>
             </form>
 
             <p>

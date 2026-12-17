@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, Link , useLocation} from "react-router-dom";
 import { useAuth } from "./AuthContext";
 
 
@@ -11,6 +11,9 @@ function Login(){
 
     const { login } = useAuth();
     const navigate = useNavigate();
+
+    const location = useLocation();
+    const successMessage = location.state?.message;
 
     async function handleSubmit(e){
         e.preventDefault();
@@ -27,6 +30,10 @@ function Login(){
     return (
           <div className="auth-container">
             <h2>Login</h2>
+
+            {successMessage && (
+                <p className="success-message">{successMessage}</p>
+            )}
 
             <form onSubmit={handleSubmit}>
                 <label>Email</label>
